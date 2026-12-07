@@ -17,7 +17,7 @@ struct DisplayMheard {
 struct DisplayInfo {
   // ---- page 1: radio status (existing) ----
   char     callsign[12]{};     // local callsign (formatted)
-  char     mode[5]{};          // "CONS", "KISS", "DED "
+  char     mode[8]{};
   float    freqMHz    = 0.0f;
   uint8_t  sf         = 7;
   int8_t   powerDbm   = 14;
@@ -72,6 +72,7 @@ struct DisplayInfo {
 void init();
 
 // Call periodically from the main loop with a fresh DisplayInfo snapshot.
+// Successful radio TX/RX counters keep the display awake; 60 s idle sleeps it.
 void update(const DisplayInfo& info);
 
 }  // namespace axlora::display

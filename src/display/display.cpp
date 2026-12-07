@@ -6,6 +6,8 @@
 #include <Arduino.h>
 #include <U8g2lib.h>
 #include <Wire.h>
+#include "util/log.h"
+#include "util/timer.h"
 
 namespace {
 
@@ -23,6 +25,16 @@ static constexpr uint8_t PAGE_COUNT       = 6;
 static constexpr uint8_t PAGE_DWELL_TICKS = 4;  // calls to update() per page (= 4 s)
 static uint8_t sPage  = 0;
 static uint8_t sTicks = 0;
+#if defined(AXLORA_VARIANT_HELTEC_V3)
+static constexpr uint32_t DISPLAY_IDLE_MS = 0;
+#else
+static constexpr uint32_t DISPLAY_IDLE_MS = 60000;
+#endif
+static bool sReady = false;
+static bool sAwake = true;
+static uint32_t sLastActivityMs = 0;
+static uint32_t sLastTxCount = 0;
+static uint32_t sLastRxCount = 0;
 
 // Draw one text row. Right-aligns rhs if provided (non-null), left-aligns lhs.
 void drawRow(uint8_t y, const char* lhs, const char* rhs = nullptr) {
@@ -35,7 +47,7 @@ void drawRow(uint8_t y, const char* lhs, const char* rhs = nullptr) {
 
 // Common header: callsign (left) + "MODE p/P" (right), then a divider.
 void drawHeader(const axlora::display::DisplayInfo& info) {
-  char modeTag[12]{};
+  char modeTag[16]{};
   snprintf(modeTag, sizeof(modeTag), "%s %u/%u", info.mode, sPage + 1, PAGE_COUNT);
   drawRow(10, info.callsign, modeTag);
   u8g2.drawHLine(0, 12, 128);
@@ -241,20 +253,50 @@ void drawPageServices(const axlora::display::DisplayInfo& info) {
 namespace axlora::display {
 
 void init() {
-  // Power on OLED via Vext switch if the variant has one. PlatformIO's
-  // selected environment is represented by the AXLORA_VARIANT_* build flag;
-  // default_envs itself is only a default selection, not a C++ variable.
+  sReady = false;
+#if defined(AXLORA_VARIANT_HELTEC_V3)
+  pinMode(variant::PIN_OLED_VEXT, OUTPUT);
+  if (!Wire.begin(variant::PIN_OLED_SDA, variant::PIN_OLED_SCL)) {
+    LOG_ERR("OLED I2C bus initialization failed");
+    return;
+  }
+  const auto tryOled = [](uint8_t vextLevel) {
+    digitalWrite(variant::PIN_OLED_VEXT, vextLevel);
+    delay(50);
+    u8g2.initDisplay();
+    Wire.beginTransmission(0x3C);
+    return Wire.endTransmission() == 0;
+  };
+  if (!tryOled(LOW) && !tryOled(HIGH)) {
+    LOG_ERR("OLED at I2C 0x3C not responding with Vext LOW or HIGH");
+    return;
+  }
+  u8g2.clearDisplay();
+  u8g2.setPowerSave(0);
+#else
+  // Power on OLED via Vext switch if the variant has one.
   if constexpr (variant::PIN_OLED_VEXT >= 0) {
     pinMode(variant::PIN_OLED_VEXT, OUTPUT);
 #if defined(AXLORA_VARIANT_HTIT_WB32LAF)
     digitalWrite(variant::PIN_OLED_VEXT, LOW);   // HTIT-WB32LAF / V3.2
 #else
-    digitalWrite(variant::PIN_OLED_VEXT, HIGH);  // Heltec V3
+  digitalWrite(variant::PIN_OLED_VEXT, HIGH);
 #endif
     delay(50);
   }
   Wire.begin(variant::PIN_OLED_SDA, variant::PIN_OLED_SCL);
-  if (!u8g2.begin()) return;  // silently skip if display not found
+  if (!u8g2.begin()) {
+    LOG_ERR("OLED initialization failed");
+    return;
+  }
+#endif
+  sReady = true;
+  sAwake = true;
+  sLastActivityMs = util::nowMs();
+  sLastTxCount = 0;
+  sLastRxCount = 0;
+  sPage = 0;
+  sTicks = 0;
   u8g2.setContrast(220);
 
   // Splash screen
@@ -266,6 +308,23 @@ void init() {
 }
 
 void update(const DisplayInfo& info) {
+  if (!sReady) return;
+  const uint32_t now = util::nowMs();
+  if (info.txCount != sLastTxCount || info.rxCount != sLastRxCount) {
+    sLastTxCount = info.txCount;
+    sLastRxCount = info.rxCount;
+    sLastActivityMs = now;
+    if (!sAwake) {
+      u8g2.setPowerSave(0);
+      sAwake = true;
+    }
+  }
+  if (DISPLAY_IDLE_MS != 0 && sAwake && util::elapsed(now, sLastActivityMs, DISPLAY_IDLE_MS)) {
+    u8g2.setPowerSave(1);
+    sAwake = false;
+  }
+  if (!sAwake) return;
+
   // Advance page every PAGE_DWELL_TICKS calls
   if (++sTicks >= PAGE_DWELL_TICKS) {
     sTicks = 0;

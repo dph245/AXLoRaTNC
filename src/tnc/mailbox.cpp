@@ -1,6 +1,10 @@
 #include "mailbox.h"
 #include <Arduino.h>
+#if defined(NRF52_PLATFORM)
+#include "util/nrf_preferences.h"
+#else
 #include <Preferences.h>
+#endif
 #include <string.h>
 #include <stdio.h>
 
@@ -137,7 +141,7 @@ size_t Mailbox::list(char* buf, size_t cap, const char* toCallsign) const {
     const Message& m = messages_[i];
     if (!m.active) continue;
     if (toCallsign != nullptr && !callsignMatch(m.to, toCallsign)) continue;
-    char ts[10]{};
+    char ts[sizeof("1193:02:47")]{};
     if (m.postedMs > 0) {
       formatUptime(m.postedMs, ts, sizeof(ts));
     } else {

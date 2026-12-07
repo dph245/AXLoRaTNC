@@ -31,15 +31,11 @@ beacon path <CALL1,CALL2|off>  # set repeater path
 
 ## Digipeater
 
-```text
-digi on / off
-digi mode ui        # relay only UI frames (default, for APRS/beacons)
-digi mode all       # relay UI and connected-mode AX.25 frames
-digialias WIDE1-1   # set secondary alias
-digialias off
-```
+<span id="standalone-relay"></span><span id="sensecap-solar-relay"></span>
 
-The digipeater matches the first unrepeated address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. A 30-second duplicate cache suppresses UI-frame loops.
+APRS uses AX.25 UI frames. Use `digi mode ui` to relay UI frames without
+relaying connected-mode AX.25 traffic. See the [Digipeater guide](./digipeater.md)
+for firmware, relay setup and connected-mode operation.
 
 ## Mheard
 
